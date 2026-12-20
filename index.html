@@ -125,6 +125,8 @@ svg{display:block}
 .ctl .pp svg{width:28px;height:28px}
 .ctl .rw{width:46px;height:46px;border-radius:50%;background:rgba(255,255,255,.15);display:grid;place-items:center;flex:none}
 .ctl .rw svg{width:24px;height:24px}
+.skip{background:rgba(255,255,255,.15);color:#fff;border-radius:999px;padding:0 16px;height:46px;font-weight:700;font-size:16px;flex:none}
+@media (min-width:701px){.tvw{max-width:min(980px,calc((100vh - 190px) * 1.6))}}
 .segs{flex:1;display:flex;gap:4px}
 .segs i{flex:1;height:10px;border-radius:9px;background:rgba(255,255,255,.2);overflow:hidden;position:relative}
 .segs i.d{background:var(--acc)}
@@ -254,26 +256,29 @@ const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 let voices=[];
 const loadV=()=>{try{voices=speechSynthesis.getVoices()}catch(e){}};
 try{loadV();speechSynthesis.onvoiceschanged=loadV}catch(e){}
-function pickVoice(lang){const L=voices.filter(v=>v.lang&&v.lang.replace('_','-').toLowerCase().startsWith(lang.slice(0,2)));
-  const exact=L.filter(v=>v.lang.replace('_','-').toLowerCase()===lang.toLowerCase());
-  const pool=exact.length?exact:L;const good=pool.find(v=>/premium|enhanced|luciana|samantha|natural/i.test(v.name));return good||pool[0]}
-/* fala e avisa quando termina; se não houver voz, espera um tempo proporcional ao texto */
-function speak(t,lang){
-  return new Promise(res=>{
-    if(!t){res();return}
-    let done=false;const fin=()=>{if(!done){done=true;res()}};
-    const fallback=setTimeout(fin,Math.max(1600,t.length*75));
-    try{
-      if(!S.voice&&lang!=='en-US'){return}
-      speechSynthesis.cancel();
-      const u=new SpeechSynthesisUtterance(t);u.lang=lang||'pt-BR';u.rate=lang==='en-US'?0.82:0.98;u.pitch=1.08;
-      const v=pickVoice(u.lang);if(v)u.voice=v;
-      u.onend=()=>{clearTimeout(fallback);setTimeout(fin,250)};u.onerror=()=>{};
-      speechSynthesis.speak(u);
-    }catch(e){}
-  });
-}
-const hush=()=>{try{speechSynthesis.cancel()}catch(e){}};
+/* vozes femininas e mais suaves primeiro: soam mais próximas de uma voz de desenho */
+const PREF={pt:/luciana|francisca|thalita|leila|vit[oó]ria|google portugu[eê]s|maria|fernanda/i,en:/samantha|ava|allison|susan|karen|jenny|aria|google us english|zira/i};
+function pickVoice(lang){const k=lang.slice(0,2).toLowerCase();
+  const L=voices.filter(v=>v.lang&&v.lang.replace('_','-').toLowerCase().startsWith(k));
+  const br=k==='pt'?L.filter(v=>/br/i.test(v.lang)):L.filter(v=>/us/i.test(v.lang));const pool=br.length?br:L;
+  return pool.find(v=>PREF[k]&&PREF[k].test(v.name)&&/premium|enhanced|natural/i.test(v.name))||pool.find(v=>PREF[k]&&PREF[k].test(v.name))||pool[0]}
+/* fala frase por frase, sem cortar a anterior; hush() é o único que interrompe */
+let SPK=0;
+const splitTxt=t=>(String(t).match(/[^.!?…]+[.!?…]*/g)||[String(t)]).map(x=>x.trim()).filter(Boolean);
+function sayOne(t,lang,gen){return new Promise(res=>{
+  if(gen!==SPK)return res();
+  let started=false,done=false,t1,t2;const fin=()=>{if(!done){done=true;clearTimeout(t1);clearTimeout(t2);res()}};
+  try{const u=new SpeechSynthesisUtterance(t),en=lang==='en-US';u.lang=lang;u.rate=en?0.86:1.02;u.pitch=en?1.35:1.42;
+    const v=pickVoice(lang);if(v)u.voice=v;u.onstart=()=>{started=true};u.onend=()=>setTimeout(fin,120);u.onerror=fin;
+    t1=setTimeout(()=>{if(!started)setTimeout(fin,Math.max(700,t.length*55))},1600);
+    t2=setTimeout(fin,t.length*200+5000);
+    speechSynthesis.speak(u)}catch(e){setTimeout(fin,Math.max(700,t.length*55))}
+})}
+async function speak(t,lang='pt-BR',force){if(!t)return;const gen=SPK;
+  if(!S.voice&&!force&&lang!=='en-US'){await sleep(Math.max(600,String(t).length*45));return}
+  for(const p of splitTxt(t)){if(gen!==SPK)return;await sayOne(p,lang,gen)}}
+const hush=()=>{SPK++;try{speechSynthesis.cancel()}catch(e){}};
+const say=(t,lang,force)=>{hush();return speak(t,lang,force)};
 let ac=null;
 function tone(kind){
   if(!S.sound)return;
@@ -446,14 +451,14 @@ function scene(id){const k=uid();
 
 /* ---------- mundos (tema visual) ---------- */
 const W=[
- {id:'gatos',name:'Casa Mágica dos Gatinhos',short:'Gatinhos',hero:'a Mimi',sky1:'#ffd6ec',sky2:'#f3c4ff',deep:'#7a2a9c',deep2:'#b14fd0',acc:'#ffcf33',soft:'#fbeaff',thing:['laço','laços'],cheer:['Miau, que lindo!','Mágico!','Purrfeito!']},
- {id:'chefe',name:'Escritório do Bebê Chefe',short:'Bebê Chefe',hero:'o Bebê Chefe',sky1:'#ffb26b',sky2:'#7b5cff',deep:'#1b2d5c',deep2:'#34529c',acc:'#ffcf33',soft:'#e8eeff',thing:['clipe','clipes'],cheer:['Reunião encerrada: acertou!','Promovida!','Trabalho de chefe!']},
- {id:'carros',name:'Garagem dos Carros Heróis',short:'Carros Heróis',hero:'o Turbo',sky1:'#141533',sky2:'#3c2f78',deep:'#12132b',deep2:'#2d2f63',acc:'#ffcf33',soft:'#eef0ff',thing:['parafuso','parafusos'],cheer:['Vrum! Acertou!','Missão cumprida!','Velocidade máxima!']},
- {id:'clube',name:'Clube das Medalhas',short:'Clube',hero:'o Bolota',sky1:'#8fe0ff',sky2:'#d8f6ff',deep:'#9a4a14',deep2:'#e07a2f',acc:'#ffcf33',soft:'#fff1e3',thing:['medalha','medalhas'],cheer:['Ganhou mais um adesivo!','Au-au, muito bem!','Abraço do Bolota!']},
- {id:'mar',name:'Fundo do Mar',short:'Fundo do Mar',hero:'a Estrelinha',sky1:'#5fd3f3',sky2:'#0a5f8f',deep:'#06476b',deep2:'#0f7fb3',acc:'#ffcf33',soft:'#e3f8ff',thing:['concha','conchas'],cheer:['Uhuuu, acertou!','Que onda boa!','Brilhou no mar!']},
- {id:'cidade',name:'Cidade de Brinquedo',short:'Cidade',hero:'o Pipo',sky1:'#9be7ff',sky2:'#e8fff7',deep:'#0f6b5a',deep2:'#16a085',acc:'#ffcf33',soft:'#e2fff6',thing:['tijolinho','tijolinhos'],cheer:['Construiu certinho!','Toca aqui!','Cidade feliz!']},
- {id:'kpop',name:'Palco do K-pop',short:'K-pop',hero:'a Lumi',sky1:'#2a0f5c',sky2:'#7b1fa2',deep:'#2a0f5c',deep2:'#8e24aa',acc:'#ffcf33',soft:'#fbe6ff',thing:['coração','corações'],cheer:['Show de bola!','Brilhou no palco!','A plateia aplaudiu!']},
- {id:'estudio',name:'Estúdio dos Desafios',short:'Desafios',hero:'o Mostardinha',sky1:'#fff3b0',sky2:'#ffcf33',deep:'#7a4f00',deep2:'#c68a00',acc:'#ff7ab6',soft:'#fff6d6',thing:['curtida','curtidas'],cheer:['Desafio cumprido!','Deixa o like!','Muito top!']}
+ {id:'gatos',it:'🎀',name:'Casa Mágica dos Gatinhos',short:'Gatinhos',hero:'a Mimi',sky1:'#ffd6ec',sky2:'#f3c4ff',deep:'#7a2a9c',deep2:'#b14fd0',acc:'#ffcf33',soft:'#fbeaff',thing:['laço','laços'],cheer:['Miau, que lindo!','Mágico!','Purrfeito!']},
+ {id:'chefe',it:'📎',name:'Escritório do Bebê Chefe',short:'Bebê Chefe',hero:'o Bebê Chefe',sky1:'#ffb26b',sky2:'#7b5cff',deep:'#1b2d5c',deep2:'#34529c',acc:'#ffcf33',soft:'#e8eeff',thing:['clipe','clipes'],cheer:['Reunião encerrada: acertou!','Promovida!','Trabalho de chefe!']},
+ {id:'carros',it:'🔩',name:'Garagem dos Carros Heróis',short:'Carros Heróis',hero:'o Turbo',sky1:'#141533',sky2:'#3c2f78',deep:'#12132b',deep2:'#2d2f63',acc:'#ffcf33',soft:'#eef0ff',thing:['parafuso','parafusos'],cheer:['Vrum! Acertou!','Missão cumprida!','Velocidade máxima!']},
+ {id:'clube',it:'🏅',name:'Clube das Medalhas',short:'Clube',hero:'o Bolota',sky1:'#8fe0ff',sky2:'#d8f6ff',deep:'#9a4a14',deep2:'#e07a2f',acc:'#ffcf33',soft:'#fff1e3',thing:['medalha','medalhas'],cheer:['Ganhou mais um adesivo!','Au-au, muito bem!','Abraço do Bolota!']},
+ {id:'mar',it:'🐚',name:'Fundo do Mar',short:'Fundo do Mar',hero:'a Estrelinha',sky1:'#5fd3f3',sky2:'#0a5f8f',deep:'#06476b',deep2:'#0f7fb3',acc:'#ffcf33',soft:'#e3f8ff',thing:['concha','conchas'],cheer:['Uhuuu, acertou!','Que onda boa!','Brilhou no mar!']},
+ {id:'cidade',it:'🧱',name:'Cidade de Brinquedo',short:'Cidade',hero:'o Pipo',sky1:'#9be7ff',sky2:'#e8fff7',deep:'#0f6b5a',deep2:'#16a085',acc:'#ffcf33',soft:'#e2fff6',thing:['tijolinho','tijolinhos'],cheer:['Construiu certinho!','Toca aqui!','Cidade feliz!']},
+ {id:'kpop',it:'💜',name:'Palco do K-pop',short:'K-pop',hero:'a Lumi',sky1:'#2a0f5c',sky2:'#7b1fa2',deep:'#2a0f5c',deep2:'#8e24aa',acc:'#ffcf33',soft:'#fbe6ff',thing:['coração','corações'],cheer:['Show de bola!','Brilhou no palco!','A plateia aplaudiu!']},
+ {id:'estudio',it:'👍',name:'Estúdio dos Desafios',short:'Desafios',hero:'o Mostardinha',sky1:'#fff3b0',sky2:'#ffcf33',deep:'#7a4f00',deep2:'#c68a00',acc:'#ff7ab6',soft:'#fff6d6',thing:['curtida','curtidas'],cheer:['Desafio cumprido!','Deixa o like!','Muito top!']}
 ];
 const world=()=>W.find(w=>w.id===S.world)||W[0];
 function paint(){const w=world(),r=document.documentElement.style;
@@ -499,70 +504,76 @@ function cmpHTML(a,b,hl,win){const A=String(a),B=String(b);
   const row=(s,w)=>`<div style="display:flex;gap:6px;align-items:center">${['C','D','U'].map((l,i)=>`<div class="c${hl===l?' ucol':''}" style="width:64px;height:70px;display:grid;place-items:center;font-size:48px;font-weight:700;border-radius:14px;background:${hl===l?'':'var(--soft)'}">${s[i]}</div>`).join('')}${w?'<span class="pin" style="font-size:40px">👑</span>':''}</div>`;
   return `<div style="display:grid;gap:8px;justify-items:start"><div style="display:flex;gap:6px">${['C','D','U'].map(l=>`<div style="width:64px;text-align:center;color:var(--mut);font-weight:600">${l}</div>`).join('')}</div>${row(A,win===a)}${row(B,win===b)}</div>`}
 
-/* ---------- aulas em vídeo (roteiros) ---------- */
-/* cada passo: {say: texto ou [[texto,idioma],...], show: html do quadro} */
-function vSoma(a,b){const ua=a%10,ub=b%10,da=Math.floor(a/10),db=Math.floor(b/10),su=ua+ub,c=su>=10?1:0,sd=da+db+c,st={a,b,op:'+',box:1};
-  const P=[{say:`Vamos somar ${a} mais ${b}!`,show:bigTxt(`${a} + ${b}`)},
-   {say:'Primeiro montamos a conta em pé: dezena embaixo de dezena, unidade embaixo de unidade.',show:colHTML(st)},
-   {say:'Começamos sempre pelas unidades, aqui na direita.',show:colHTML({...st,hl:'U'})},
-   {say:`${ua} mais ${ub} dá ${su}.`,show:colHTML({...st,hl:'U'})+`<div style="display:flex;align-items:center;gap:8px">${dotsBox(ua,'#5b2bd6',0)}<b style="font-size:30px">+</b>${dotsBox(ub,'#e11d74',0)}</div>`+note(`${ua} + ${ub} = ${su}`)}];
-  if(c){P.push({say:`${su} é uma dezena e ${su-10} unidades. Escrevemos o ${su-10} embaixo.`,show:colHTML({...st,hl:'U',res:{U:su-10},nw:{rU:1}})},
-    {say:'E o 1 sobe para a casa das dezenas. É o famoso vai um!',show:colHTML({...st,hl:'D',res:{U:su-10},carry:{D:'1'},nw:{cyD:1}})});}
-  else P.push({say:`Escrevemos o ${su} embaixo, na casa das unidades.`,show:colHTML({...st,hl:'U',res:{U:su},nw:{rU:1}})});
-  const ru=su%10;
-  P.push({say:`Agora as dezenas: ${c?'1 mais ':''}${da} mais ${db} dá ${sd}.`,show:colHTML({...st,hl:'D',res:{U:ru},carry:c?{D:'1'}:{}})+note(`${c?'1 + ':''}${da} + ${db} = ${sd}`)},
-   {say:`Escrevemos o ${sd} embaixo. Pronto! ${a} mais ${b} é ${a+b}.`,show:colHTML({...st,res:{U:ru,D:String(sd)},carry:c?{D:'1'}:{},ok:{U:1,D:1},nw:{rD:1}}),win:1},
-   {say:'Agora é a sua vez de tentar!',show:bigTxt(`${a} + ${b} = ${a+b}`,'#16a34a')});
+/* ---------- aulas em vídeo (roteiros em forma de história) ---------- */
+/* cada passo: {say: texto ou [[texto,idioma],...], show: html do quadro, think: pausa para a criança pensar, win: festa} */
+const HN=()=>{const h=world().hero.replace(/^(a|o) /,'');return h};
+const ems=(n,e,from=0,col)=>`<span style="display:inline-flex;flex-wrap:wrap;gap:4px;max-width:${col||190}px;justify-content:center;font-size:30px;line-height:1">${Array.from({length:n},(_,i)=>`<span class="${i>=from?'pin':''}" style="animation-delay:${(i-from)*.12}s">${e}</span>`).join('')}</span>`;
+const think=t=>`<div class="pin" style="font-size:clamp(22px,3.6vw,32px);font-weight:700;color:var(--deep);display:flex;align-items:center;gap:10px">🤔 ${t}</div>`;
+function vSoma(a,b){const w=world(),h=HN(),p=w.thing[1],e=w.it,ua=a%10,ub=b%10,da=Math.floor(a/10),db=Math.floor(b/10),su=ua+ub,c=su>=10?1:0,sd=da+db+c,st={a,b,op:'+',box:1},ru=su%10;
+  const P=[{say:`Oi! Sou eu, ${h}! Eu tinha ${a} ${p} e ganhei mais ${b}. Uhuul! Quantos ${p} eu tenho agora? Vamos descobrir juntos!`,show:bigTxt(`${a} + ${b}`)+`<div>${ems(Math.min(a,12),e)}</div>`},
+   {say:'Pra não fazer bagunça, a gente arruma a conta em pé. Cada número mora na sua casinha: dezena embaixo de dezena, unidade embaixo de unidade.',show:colHTML(st)},
+   {say:'A gente sempre começa pelas unidades. Elas moram aqui, do ladinho direito!',show:colHTML({...st,hl:'U'})},
+   {say:`Quanto é ${ua} mais ${ub}? Pensa um pouquinho...`,show:colHTML({...st,hl:'U'})+think(`${ua} + ${ub} = ?`),think:1},
+   {say:`Vamos contar juntos! ${Array.from({length:su},(_,i)=>i+1).join(', ')}! Deu ${su}!`,show:`<div style="display:flex;align-items:center;gap:10px">${ems(ua,e,0,150)}<b style="font-size:34px;color:var(--deep)">+</b>${ems(ub,e,0,150)}</div>`+note(`${ua} + ${ub} = ${su}`)}];
+  if(c){P.push({say:`Opa! ${su} não cabe numa casinha só! Então o ${su-10} fica aqui embaixo...`,show:colHTML({...st,hl:'U',res:{U:su-10},nw:{rU:1}})},
+    {say:'...e o 1 dá um pulinho pra casa das dezenas. Boing! Esse é o famoso vai um!',show:colHTML({...st,hl:'D',res:{U:su-10},carry:{D:'1'},nw:{cyD:1}})+note('Vai um! ⤴')});}
+  else P.push({say:`Escrevemos o ${su} aqui embaixo, na casinha das unidades. Pronto!`,show:colHTML({...st,hl:'U',res:{U:su},nw:{rU:1}})});
+  P.push({say:`Agora as dezenas! ${c?'1 mais ':''}${da} mais ${db}... dá ${sd}!`,show:colHTML({...st,hl:'D',res:{U:ru},carry:c?{D:'1'}:{}})+note(`${c?'1 + ':''}${da} + ${db} = ${sd}`)},
+   {say:`Tcharam! ${a} mais ${b} dá ${a+b}! Agora eu tenho ${a+b} ${p}!`,show:colHTML({...st,res:{U:ru,D:String(sd)},carry:c?{D:'1'}:{},ok:{U:1,D:1},nw:{rD:1}}),win:1},
+   {say:'Agora é a sua vez! Você me ajuda a fazer as próximas?',show:`<div style="width:160px">${mascot(w.id,'bob')}</div>`+bigTxt('Sua vez!','#16a34a')});
   return P}
-function vSub(a,b){const ua=a%10,ub=b%10,da=Math.floor(a/10),db=Math.floor(b/10),brw=ua<ub,st={a,b,op:'-'};
-  const P=[{say:`Vamos fazer ${a} menos ${b}!`,show:bigTxt(`${a} − ${b}`)},
-   {say:'Montamos a conta em pé: o número maior em cima.',show:colHTML(st)},
+function vSub(a,b){const w=world(),h=HN(),p=w.thing[1],ua=a%10,ub=b%10,da=Math.floor(a/10),db=Math.floor(b/10),brw=ua<ub,st={a,b,op:'-'};
+  const P=[{say:`Oi, sou ${h}! Eu tinha ${a} ${p} e dei ${b} pros meus amigos. Com quantos eu fiquei?`,show:bigTxt(`${a} − ${b}`)},
+   {say:'Vamos montar a conta em pé. O número maior fica em cima!',show:colHTML(st)},
    {say:`Começamos pelas unidades: ${ua} menos ${ub}.`,show:colHTML({...st,hl:'U'})}];
   let U=ua,D=da;
-  if(brw){P.push({say:`Opa! ${ua} é menor que ${ub}. Não dá para tirar.`,show:colHTML({...st,hl:'U'})+note(`${ua} < ${ub}`)},
-    {say:`Então pegamos uma dezena emprestada. O ${da} vira ${da-1}.`,show:colHTML({...st,hl:'D',brw:{D:da-1},nw:{bD:1}})},
-    {say:`E a dezena vira 10 unidades: o ${ua} vira ${ua+10}.`,show:colHTML({...st,hl:'U',brw:{D:da-1},ten:{U:1},nw:{tU:1}})+note(`${ua} + 10 = ${ua+10}`)});U=ua+10;D=da-1}
+  if(brw){P.push({say:`Ih! ${ua} menos ${ub} não dá! Tem pouquinho aqui.`,show:colHTML({...st,hl:'U'})+note(`${ua} é menor que ${ub}`)},
+    {say:`Vamos pedir emprestado pro vizinho, o ${da}! Ele empresta uma dezena e vira ${da-1}.`,show:colHTML({...st,hl:'D',brw:{D:da-1},nw:{bD:1}})},
+    {say:`E uma dezena vale 10 unidades! O ${ua} ganha 10 e vira ${ua+10}. Obrigada, vizinho!`,show:colHTML({...st,hl:'U',brw:{D:da-1},ten:{U:1},nw:{tU:1}})+note(`${ua} + 10 = ${ua+10}`)});U=ua+10;D=da-1}
   const extra=brw?{brw:{D:da-1},ten:{U:1}}:{};
-  P.push({say:`${U} menos ${ub} dá ${U-ub}. Escrevemos embaixo.`,show:colHTML({...st,...extra,hl:'U',res:{U:U-ub},nw:{rU:1}})+note(`${U} − ${ub} = ${U-ub}`)},
+  P.push({say:`Agora sim! ${U} menos ${ub}... pensa aí!`,show:colHTML({...st,...extra,hl:'U'})+think(`${U} − ${ub} = ?`),think:1},
+   {say:`Dá ${U-ub}! Escrevemos aqui embaixo.`,show:colHTML({...st,...extra,hl:'U',res:{U:U-ub},nw:{rU:1}})},
    {say:`Agora as dezenas: ${D} menos ${db} dá ${D-db}.`,show:colHTML({...st,...extra,hl:'D',res:{U:U-ub,D:String(D-db||'')},nw:{rD:1}})+note(`${D} − ${db} = ${D-db}`)},
-   {say:`Pronto! ${a} menos ${b} é ${a-b}.`,show:colHTML({...st,...extra,res:{U:U-ub,D:String(D-db||'')},ok:{U:1,D:1}}),win:1},
-   {say:'Agora é a sua vez!',show:bigTxt(`${a} − ${b} = ${a-b}`,'#16a34a')});
+   {say:`Conseguimos! ${a} menos ${b} dá ${a-b}. Fiquei com ${a-b} ${p}!`,show:colHTML({...st,...extra,res:{U:U-ub,D:String(D-db||'')},ok:{U:1,D:1}}),win:1},
+   {say:'Agora é com você! Bora?',show:bigTxt('Sua vez!','#16a34a')});
   return P}
-function vComp(){const a=346,b=364;return [
-  {say:'Qual número é maior: 346 ou 364?',show:`<div style="display:flex;gap:30px">${bigTxt('346')}${bigTxt('364')}</div>`},
-  {say:'Colocamos os dois na tabela: centenas, dezenas e unidades.',show:cmpHTML(a,b)},
-  {say:'Começamos pelas centenas: 3 e 3. Empatou!',show:cmpHTML(a,b,'C')},
-  {say:'Então olhamos as dezenas: 4 e 6. O 6 é maior.',show:cmpHTML(a,b,'D')},
-  {say:'Então 364 é o maior! Ganhou a coroa.',show:cmpHTML(a,b,'D',b),win:1},
-  {say:'A boca do sinal sempre abre para o maior: 364 é maior que 346.',show:bigTxt('364 > 346','#16a34a')}]}
-function vTab(m,n){const lab=[];const P=[{say:`Quanto é ${m} vezes ${n}?`,show:bigTxt(`${m} × ${n}`)},
-  {say:`${m} vezes ${n} quer dizer: ${m} grupos com ${n} em cada um.`,show:groups(m,n,[],-1)}];
-  for(let g=0;g<m;g++){lab.push(n*(g+1));P.push({say:String(n*(g+1)),show:groups(m,n,lab.slice(),g),fast:1})}
-  P.push({say:`Contamos de ${n} em ${n} e chegamos em ${m*n}. Então ${m} vezes ${n} é ${m*n}!`,show:groups(m,n,lab,-1)+note(`${m} × ${n} = ${m*n}`),win:1},
-   {say:'Dica: a tabuada é uma soma que se repete.',show:bigTxt(Array(m).fill(n).join(' + ')+` = ${m*n}`,'#16a34a')});return P}
-function vDin(){const it=[10,5,2,1];let tot=0;const P=[{say:'Vamos contar dinheiro! Sempre começamos pela nota maior.',show:`<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">${it.map(v=>money(v)).join('')}</div>`}];
-  it.forEach((v,i)=>{tot+=v;P.push({say:i?`Mais ${v}: ${tot} reais.`:`Uma nota de ${v}: ${tot} reais.`,show:`<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">${it.slice(0,i+1).map((x,j)=>money(x,j===i?'pin':'')).join('')}</div>`+note(`R$ ${tot}`)})});
-  P.push({say:`Ao todo temos ${tot} reais!`,show:bigTxt(`R$ ${tot}`,'#16a34a'),win:1});return P}
-function vHora(q){if(!q)return [
-  {say:'Este é o relógio de ponteiros.',show:clockSVG(12,0)},
-  {say:'O ponteiro pequeno e gordinho mostra a hora. O grande e vermelho mostra os minutos.',show:clockSVG(3,0)},
-  {say:'Pequeno no 3 e grande no 12: são 3 horas em ponto.',show:clockSVG(3,0)+note('3:00')},
-  {say:'Quando o grande anda até o 6, passou meia hora: são 3 e meia.',show:clockSVG(3,30)+note('3:30')},
-  {say:'Repare: na hora e meia, o pequeno fica no meio do caminho entre o 3 e o 4.',show:clockSVG(3,30),win:1}];
- return [{say:'No ponteiro grande, cada número vale 5 minutos.',show:clockSVG(8,0,{fives:1})},
-  {say:'Contamos de 5 em 5: 5, 10, 15, 20...',show:clockSVG(8,0,{fives:1})},
-  {say:'Grande no 3: 3 vezes 5 dá 15 minutos. São 8 e 15.',show:clockSVG(8,15,{fives:1})+note('8:15')},
-  {say:'Grande no 9: 9 vezes 5 dá 45 minutos. São 8 e 45.',show:clockSVG(8,45,{fives:1})+note('8:45'),win:1}]}
-function vProb(){const w=world(),p=w.thing[1];const it=n=>`<span style="display:inline-flex;flex-wrap:wrap;gap:5px;max-width:300px;justify-content:center">${Array.from({length:n},(_,i)=>`<span class="${i>=12?'pin':''}" style="animation-delay:${(i-12)*.1}s;width:26px;height:26px;border-radius:8px;background:${i>=12?'#e11d74':'var(--deep2)'};display:block"></span>`).join('')}</span>`;
-  return [{say:`${cap(w.hero)} tinha 12 ${p}.`,show:it(12)},
-  {say:'Ganhou mais 5.',show:it(17)},
-  {say:'Ganhar quer dizer juntar, então é uma conta de mais.',show:it(17)+note('ganhou = +')},
-  {say:'12 mais 5 dá 17.',show:bigTxt('12 + 5 = 17')},
-  {say:`${cap(w.hero)} ficou com 17 ${p}! Dica: deu ou perdeu é de menos. Grupos iguais é de vezes.`,show:note('ganhou → +')+note('deu → −')+note('grupos → ×'),win:1}]}
-function vVocab(u){const L=u.vocab.slice(0,8);
-  const P=[{say:`Vamos aprender ${u.name.toLowerCase()} em inglês! Escute e repita comigo.`,show:`<div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">${L.slice(0,4).map(x=>picOf(x,u.kind,'pin','90px')).join('')}</div>`}];
-  L.forEach(x=>P.push({say:[[x[1]+' em inglês é',`pt-BR`],[x[0],'en-US'],[x[0],'en-US']],show:`<div style="display:flex;flex-direction:column;align-items:center;gap:4px">${picOf(x,u.kind,'pin','min(36vw,170px)')}<div class="huge pin" style="font-size:clamp(40px,7vw,64px)">${esc(x[0])}</div><div style="color:var(--mut);font-size:22px">${esc(x[1])}</div></div>`}));
-  P.push({say:'Muito bem! Agora vamos jogar.',show:`<div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">${L.map(x=>`<div style="text-align:center">${picOf(x,u.kind,'','70px')}<b style="color:var(--deep)">${esc(x[0])}</b></div>`).join('')}</div>`,win:1});
+function vComp(){const a=346,b=364,h=HN();return [
+  {say:`Corrida de números! Quem chega primeiro: 346 ou 364? Eu sou ${h} e vou ser a juíza!`,show:`<div style="display:flex;gap:30px">${bigTxt('346')}${bigTxt('364')}</div>`},
+  {say:'Cada número entra na sua pista: centenas, dezenas e unidades.',show:cmpHTML(a,b)},
+  {say:'Primeiro as centenas: 3 e 3. Empate!',show:cmpHTML(a,b,'C')},
+  {say:'Então olhamos as dezenas: 4 e 6. Quem é maior? Pensa...',show:cmpHTML(a,b,'D')+think('4 ou 6?'),think:1},
+  {say:'O 6! Então o 364 ganhou a corrida e leva a coroa!',show:cmpHTML(a,b,'D',b),win:1},
+  {say:'Dica secreta: a boquinha do sinal sempre quer comer o número maior! 364 é maior que 346.',show:bigTxt('364 > 346','#16a34a')}]}
+function vTab(m,n){const w=world(),h=HN(),p=w.thing[1],lab=[];const P=[{say:`${h} arrumou ${m} caixinhas, com ${n} ${p} em cada uma. Quantos ${p} tem ao todo?`,show:bigTxt(`${m} × ${n}`)},
+  {say:`${m} vezes ${n} quer dizer ${m} grupinhos de ${n}. Olha só!`,show:groups(m,n,[],-1)},
+  {say:`Vamos contar pulando de ${n} em ${n}, igual um sapinho! Pula comigo!`,show:groups(m,n,[],-1)}];
+  for(let g=0;g<m;g++){lab.push(n*(g+1));P.push({say:String(n*(g+1))+'!',show:groups(m,n,lab.slice(),g),fast:1})}
+  P.push({say:`Chegamos no ${m*n}! Então ${m} vezes ${n} é ${m*n}!`,show:groups(m,n,lab,-1)+note(`${m} × ${n} = ${m*n}`),win:1},
+   {say:'Segredinho: a tabuada é só uma soma que se repete!',show:bigTxt(Array(m).fill(n).join(' + ')+` = ${m*n}`,'#16a34a')});return P}
+function vDin(){const it=[10,5,2,1],h=HN();let tot=0;const P=[{say:`Hora das compras! ${h} quebrou o cofrinho. Vamos contar quanto dinheiro tem? Truque: começa sempre pela nota maior!`,show:`<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">${it.map(v=>money(v)).join('')}</div>`}];
+  it.forEach((v,i)=>{tot+=v;P.push({say:i?`Mais ${v}... ${tot} reais!`:`Uma nota de ${v}: ${tot} reais.`,show:`<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">${it.slice(0,i+1).map((x,j)=>money(x,j===i?'pin':'')).join('')}</div>`+note(`R$ ${tot}`)})});
+  P.push({say:`Ao todo: ${tot} reais! Dá pra comprar um sorvete!`,show:bigTxt(`R$ ${tot}`,'#16a34a')+'<span class="pin" style="font-size:70px">🍦</span>',win:1});return P}
+function vHora(q){const h=HN();if(!q)return [
+  {say:`Tic tac, tic tac! Eu sou ${h} e hoje vamos ler o relógio de ponteiros.`,show:clockSVG(12,0)},
+  {say:'Ele tem dois ponteiros: o baixinho gordinho mostra a hora, e o compridão vermelho mostra os minutos.',show:clockSVG(3,0)},
+  {say:'O baixinho está no 3 e o compridão lá em cima, no 12. São 3 horas em ponto!',show:clockSVG(3,0)+note('3:00')},
+  {say:'Agora o compridão desceu até o 6. Passou meia hora! São 3 e meia.',show:clockSVG(3,30)+note('3:30')},
+  {say:'Viu? Na hora e meia, o baixinho fica no meio do caminho, entre o 3 e o 4.',show:clockSVG(3,30),win:1}];
+ return [{say:'Segredo do ponteiro compridão: cada número vale 5 minutos!',show:clockSVG(8,0,{fives:1})},
+  {say:'Vamos contar de 5 em 5? 5, 10, 15, 20, 25, 30!',show:clockSVG(8,0,{fives:1})},
+  {say:'Compridão no 3: 3 vezes 5 dá 15 minutos. São 8 e 15!',show:clockSVG(8,15,{fives:1})+note('8:15')},
+  {say:'E no 9? 9 vezes 5 dá 45. São 8 e 45! Quase 9 horas.',show:clockSVG(8,45,{fives:1})+note('8:45'),win:1}]}
+function vProb(){const w=world(),h=HN(),p=w.thing[1],e=w.it;
+  return [{say:`Hora da historinha! ${h} tinha 12 ${p}.`,show:ems(12,e)},
+  {say:'Aí ganhou mais 5 de presente! Oba!',show:ems(17,e,12)},
+  {say:'Ganhou quer dizer juntar. Então a conta é de mais!',show:ems(17,e)+note('ganhou → +')},
+  {say:'12 mais 5... quanto dá? Pensa!',show:think('12 + 5 = ?'),think:1},
+  {say:`Dá 17! ${h} ficou com 17 ${p}.`,show:bigTxt('12 + 5 = 17'),win:1},
+  {say:'Dicas de detetive: ganhou é de mais, deu ou perdeu é de menos, e grupinhos iguais é de vezes!',show:note('ganhou → +')+note('deu → −')+note('grupinhos → ×')}]}
+function vVocab(u){const L=u.vocab.slice(0,8),h=HN();
+  const P=[{say:[[`Hello! Eu sou ${h}! Vamos aprender ${u.name.toLowerCase()} em inglês. Repita comigo, bem alto!`,'pt-BR']],show:`<div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">${L.slice(0,4).map(x=>picOf(x,u.kind,'pin','90px')).join('')}</div>`}];
+  L.forEach(x=>P.push({say:[[`${cap(x[1])}. Em inglês:`,'pt-BR'],[x[0],'en-US'],['Fala comigo!','pt-BR'],[x[0],'en-US']],show:`<div style="display:flex;flex-direction:column;align-items:center;gap:4px">${picOf(x,u.kind,'pin','min(36vw,170px)')}<div class="huge pin" style="font-size:clamp(40px,7vw,64px)">${esc(x[0])}</div><div style="color:var(--mut);font-size:22px">${esc(x[1])}</div></div>`}));
+  P.push({say:[['Muito bem! Você falou tudo! Agora vamos brincar.','pt-BR']],show:`<div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">${L.map(x=>`<div style="text-align:center">${picOf(x,u.kind,'','70px')}<b style="color:var(--deep);display:block">${esc(x[0])}</b></div>`).join('')}</div>`,win:1});
   return P}
 
 /* ---------- geradores de perguntas ---------- */
@@ -572,21 +583,21 @@ function numQ(o){return {kind:'mc',...o,ans:String(o.ans),opts:shuf([o.ans,...wr
 function pairSoma(vai){let a,b,t=0;do{a=R(11,68);b=R(11,(vai?68:89-a))}while(t++<80&&(vai?(a%10)+(b%10)<10:((a%10)+(b%10)>=10||a+b>99)));return [a,b]}
 function pairSub(troca){let a,b,t=0;do{a=R(31,98);b=R(11,a-6)}while(t++<80&&(troca?(a%10)>=(b%10):(a%10)<(b%10)));return [a,b]}
 function somaQ(vai,build){const [a,b]=pairSoma(vai),ans=a+b;
-  if(build)return {kind:'col',a,b,op:'+',ans:String(ans),q:'Monte a conta: comece pelas unidades',say:`Vamos fazer ${a} mais ${b}. Comece pelas unidades.`,hint:`Unidades: ${a%10} + ${b%10} = ${a%10+b%10}.`,tpl:{a,b,op:'+'}};
-  return numQ({q:'Quanto dá?',say:`Quanto é ${a} mais ${b}?`,vis:colHTML({a,b,op:'+',box:1}),ans,wrong:vai?[ans-10,ans+10,ans+1]:[ans+10,ans-1,ans+1],hint:`Unidades primeiro: ${a%10} + ${b%10} = ${a%10+b%10}.`,tpl:{a,b,op:'+'}})}
+  if(build)return {kind:'col',a,b,op:'+',ans:String(ans),q:`Monte a conta com ${HN()}!`,say:`Vamos montar ${a} mais ${b} juntos? Começa pelas unidades, do ladinho direito!`,hint:`Unidades: ${a%10} + ${b%10} = ${a%10+b%10}.`,tpl:{a,b,op:'+'}};
+  return numQ({q:`${cap(world().hero)} juntou ${a} ${world().thing[1]} com mais ${b}. Quantos ficaram?`,say:`${cap(world().hero)} juntou ${a} ${world().thing[1]} com mais ${b}. Quantos ficaram?`,vis:colHTML({a,b,op:'+',box:1}),ans,wrong:vai?[ans-10,ans+10,ans+1]:[ans+10,ans-1,ans+1],hint:`Unidades primeiro: ${a%10} + ${b%10} = ${a%10+b%10}.`,tpl:{a,b,op:'+'}})}
 function subQ(troca,build){const [a,b]=pairSub(troca),ans=a-b,err=Math.abs(a%10-b%10)+(Math.floor(a/10)-Math.floor(b/10))*10;
-  if(build)return {kind:'col',a,b,op:'-',ans:String(ans),q:'Monte a conta: comece pelas unidades',say:`Vamos fazer ${a} menos ${b}. Comece pelas unidades.`,hint:a%10<b%10?`${a%10} é menor que ${b%10}: pegue uma dezena emprestada.`:`Unidades: ${a%10} − ${b%10}.`,tpl:{a,b,op:'-'}};
-  return numQ({q:'Quanto dá?',say:`Quanto é ${a} menos ${b}?`,vis:colHTML({a,b,op:'-'}),ans,wrong:[err,ans+10,ans-1],hint:troca?`${a%10} é menor que ${b%10}: pegue uma dezena emprestada.`:`Unidades: ${a%10} − ${b%10}. Depois as dezenas.`,tpl:{a,b,op:'-'}})}
+  if(build)return {kind:'col',a,b,op:'-',ans:String(ans),q:`Monte a conta com ${HN()}!`,say:`Vamos fazer ${a} menos ${b} juntos? Começa pelas unidades!`,hint:a%10<b%10?`${a%10} é menor que ${b%10}: pegue uma dezena emprestada.`:`Unidades: ${a%10} − ${b%10}.`,tpl:{a,b,op:'-'}};
+  return numQ({q:`${cap(world().hero)} tinha ${a} ${world().thing[1]} e deu ${b}. Quantos sobraram?`,say:`${cap(world().hero)} tinha ${a} ${world().thing[1]} e deu ${b}. Quantos sobraram?`,vis:colHTML({a,b,op:'-'}),ans,wrong:[err,ans+10,ans-1],hint:troca?`${a%10} é menor que ${b%10}: pegue uma dezena emprestada.`:`Unidades: ${a%10} − ${b%10}. Depois as dezenas.`,tpl:{a,b,op:'-'}})}
 function compQ(){const big=Math.random()<.5;let a=R(100,999),b=a+pick([1,9,10,90,100,-1,-10,-100,R(-300,300)]);if(b===a||b<100||b>999)b=a>500?a-R(10,99):a+R(10,99);
-  return {kind:'mc',q:big?'Qual é o MAIOR?':'Qual é o MENOR?',say:big?'Qual número é o maior?':'Qual número é o menor?',vis:'',ans:String(big?Math.max(a,b):Math.min(a,b)),opts:[String(a),String(b)],hint:'Compare as centenas. Se forem iguais, as dezenas.'}}
+  return {kind:'mc',q:big?'Corrida! Toque no número MAIOR':'Toque no número MENOR',say:big?'Corrida de números! Toque no número maior!':'Agora toque no número menor!',vis:'',ans:String(big?Math.max(a,b):Math.min(a,b)),opts:[String(a),String(b)],hint:'Compare as centenas. Se forem iguais, as dezenas.'}}
 function tabQ(ns){const n=pick(ns),m=R(1,10),ans=n*m,dots=m<=6&&n<=5;
-  return numQ({q:dots?`${m} grupos de ${n}. Quantos ao todo?`:`Quanto é ${m} × ${n}?`,say:`Quanto é ${m} vezes ${n}?`,vis:dots?groups(m,n):`<div class="huge">${m} × ${n}</div>`,ans,wrong:[ans+n,ans-n,m+n],hint:`Conte de ${n} em ${n}, ${m} vezes.`})}
+  return numQ({q:dots?`${m} caixinhas com ${n} ${world().thing[1]} em cada. Quantos ao todo?`:`Quanto é ${m} × ${n}?`,say:dots?`${m} caixinhas com ${n} ${world().thing[1]} em cada. Quantos ao todo?`:`Quanto é ${m} vezes ${n}?`,vis:dots?groups(m,n):`<div class="huge">${m} × ${n}</div>`,ans,wrong:[ans+n,ans-n,m+n],hint:`Conte de ${n} em ${n}, ${m} vezes.`})}
 function dinQ(){const K=[20,10,5,2,1],it=Array.from({length:R(2,4)},()=>pick(K)).sort((x,y)=>y-x),ans=it.reduce((s,v)=>s+v,0);
-  const q=numQ({q:'Quanto dinheiro tem aqui?',say:'Quanto dinheiro tem aqui?',vis:`<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:560px">${it.map(v=>money(v)).join('')}</div>`,ans,wrong:[ans+1,ans-1,ans+5],hint:'Comece pela nota maior e vá somando.'});
+  const q=numQ({q:'Quanto dinheiro tem no cofrinho?',say:'Quanto dinheiro tem no cofrinho? Começa pela nota maior!',vis:`<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:560px">${it.map(v=>money(v)).join('')}</div>`,ans,wrong:[ans+1,ans-1,ans+5],hint:'Comece pela nota maior e vá somando.'});
   q.opts=q.opts.map(o=>'R$ '+o);q.ans='R$ '+q.ans;return q}
 function horaQ(quartos){const h=R(1,12),m=quartos?pick([15,45,15,45,30]):pick([0,30]),f=(h,m)=>`${h}:${String(m).padStart(2,'0')}`;
   const ans=f(h,m),cand=[f(h%12+1,m),f(h,(m+30)%60),f((m/5)||12,(h*5)%60),f(h===1?12:h-1,m)];
-  return {kind:'mc',q:'Que horas são?',say:'Que horas são?',vis:clockSVG(h,m),ans,opts:shuf([ans,...[...new Set(cand)].filter(x=>x!==ans).slice(0,2)]),hint:'Pequeno mostra a hora. Grande mostra os minutos: cada número vale 5.'}}
+  return {kind:'mc',q:'Que horas o relógio mostra?',say:'Tic tac! Que horas o relógio está mostrando?',vis:clockSVG(h,m),ans,opts:shuf([ans,...[...new Set(cand)].filter(x=>x!==ans).slice(0,2)]),hint:'Pequeno mostra a hora. Grande mostra os minutos: cada número vale 5.'}}
 function probQ(){const w=world(),p=w.thing[1],t=R(0,2);let txt,ans,wrong,tpl=null;
   if(t===0){const a=R(14,48),b=R(8,35);ans=a+b;txt=`${cap(w.hero)} tinha ${a} ${p} e ganhou mais ${b}. Com quantos ficou?`;wrong=[ans-10,ans+1,a-b];tpl={a,b,op:'+'}}
   else if(t===1){const a=R(30,80),b=R(9,a-12);ans=a-b;txt=`${cap(w.hero)} tinha ${a} ${p} e deu ${b}. Quantos sobraram?`;wrong=[a+b,ans+10,ans-1];tpl={a,b,op:'-'}}
@@ -606,9 +617,9 @@ function picOf(x,kind,cls='',size){
   return `<span class="${cls}" style="font-size:${size?`calc(${size} * .78)`:'clamp(100px,22vw,150px)'};line-height:1;display:inline-block">${x[2]}</span>`}
 function engQ(list,kind){
   const it=pick(list),[en,pt]=it,oth=shuf(list.filter(x=>x[0]!==en)).slice(0,2);
-  if(Math.random()<.5)return {kind:'mc',q:'Como se diz em inglês?',say:'Como se diz em inglês?',vis:picOf(it,kind),ans:en,opts:shuf([en,...oth.map(o=>o[0])]),en,hint:`${pt} em inglês é “${en}”.`,eng:true};
+  if(Math.random()<.5)return {kind:'mc',q:'Como se fala em inglês?',say:'Como se fala isso em inglês?',vis:picOf(it,kind),ans:en,opts:shuf([en,...oth.map(o=>o[0])]),en,hint:`${pt} em inglês é “${en}”.`,eng:true};
   const all=shuf([it,...oth]);
-  return {kind:'mc',q:'Escute e toque na figura certa',say:'',listen:en,vis:`<button class="say b3" style="width:100px;height:100px;background:var(--acc)" data-listen aria-label="Ouvir de novo">${I.speak}</button>`,ans:en,opts:all.map(x=>x[0]),optHtml:Object.fromEntries(all.map(x=>[x[0],picOf(x,kind,'','80px')])),en,hint:`“${en}” é ${pt}.`,eng:true};
+  return {kind:'mc',q:'Escute e toque na figura!',say:'',listen:en,vis:`<button class="say b3" style="width:100px;height:100px;background:var(--acc)" data-listen aria-label="Ouvir de novo">${I.speak}</button>`,ans:en,opts:all.map(x=>x[0]),optHtml:Object.fromEntries(all.map(x=>[x[0],picOf(x,kind,'','80px')])),en,hint:`“${en}” é ${pt}.`,eng:true};
 }
 
 /* ---------- TRILHAS ----------
@@ -700,7 +711,7 @@ function playVideo(sub,i){
   V={sub,i,steps:u.video(),k:0,on:true,tok:Math.random()};
   app.innerHTML=`<div class="tvw"><div class="bar"><button class="x" data-act="menu" aria-label="Fechar">×</button><h2>${esc(u.name)}</h2></div>
    <div class="tv" id="tv"><div class="stage">${scene(w.id)}<div class="bd" id="bd"></div><div class="host bob" id="host">${mascot(w.id)}</div><div class="cap" id="cap"></div></div>
-   <div class="ctl"><button class="pp" data-act="vpp" aria-label="Pausar ou continuar" id="pp">${I.pause}</button><div class="segs" id="segs">${V.steps.map(()=>'<i></i>').join('')}</div><button class="rw" data-act="vre" aria-label="Recomeçar">${I.replay}</button></div></div>
+   <div class="ctl"><button class="pp" data-act="vpp" aria-label="Pausar ou continuar" id="pp">${I.pause}</button><div class="segs" id="segs">${V.steps.map(()=>'<i></i>').join('')}</div><button class="rw" data-act="vre" aria-label="Recomeçar">${I.replay}</button><button class="skip" data-act="treinar" data-u="${i}">Pular ⏭</button></div></div>
    <div class="after" id="after"></div></div>`;
   runStep();
 }
@@ -712,11 +723,11 @@ async function runStep(){
   $('#cap').textContent=parts.map(p=>p[0]).join(' ');
   const est=parts.reduce((t,p)=>t+Math.max(900,p[0].length*70),0);
   if(segs[V.k]){segs[V.k].style.setProperty('--t',est+'ms');segs[V.k].className='n'}
-  if(st.win){tone('win');confetti(30)}
+  if(st.win){tone('win');confetti(30)}else tone('pop');
   const host=$('#host svg');if(host)host.classList.add('talk');
-  for(const [t,l] of parts){if(!V||V.tok!==tok||!V.on)return;await speak(t,l)}
+  for(const [t,l] of parts){if(!V||V.tok!==tok||!V.on)return;await speak(t,l,true)}
   if(host)host.classList.remove('talk');
-  await sleep(st.fast?150:450);
+  await sleep(st.think?2600:st.fast?150:500);
   if(!V||V.tok!==tok||!V.on)return;
   if(V.k<V.steps.length-1){V.k++;runStep()}else endVideo();
 }
@@ -792,18 +803,18 @@ function question(){
    <div class="qwrap ${wide?'wide':''}"><div class="card pop"><div class="mas bob">${mascot(w.id)}</div><div class="qt"><b>${esc(q.q)}</b></div>${body}<div id="hint"></div>${tools}</div>${wide?`<div class="nb" id="nbi"></div>`:''}</div>`;
   if(wide)NB=notebook($('#nbi'),q.tpl||null);
   if(q.kind==='col')colStart(q);
-  if(q.listen)setTimeout(()=>speak(q.listen,'en-US'),300);else setTimeout(()=>speak(q.say),300);
+  if(q.listen)setTimeout(()=>say(q.listen,'en-US'),300);else setTimeout(()=>say(q.say),300);
 }
 function nextBtn(){return `<button class="b3 go" data-act="prox">${G.k<G.qs.length-1?'Próxima':'Terminar'} →</button>`}
 function answer(btn){
   if(G.done)return;const q=G.qs[G.k],v=btn.dataset.opt,fb=$('#fb'),w=world();
   if(v===q.ans){G.done=true;btn.classList.add('ok');G.res[G.k]=G.tries===0;S.stars++;save();tone('ok');confetti(24);
-    document.querySelectorAll('.opt').forEach(b=>b.disabled=true);const ch=pick(w.cheer);fb.innerHTML=`<span>${I.star().replace('<svg','<svg width="30" height="30"')} ${esc(ch)}</span>${nextBtn()}`;
-    if(q.eng)speak(q.en,'en-US');else speak(ch)}
+    document.querySelectorAll('.opt').forEach(b=>b.disabled=true);const ch=pick(w.cheer.concat(CHEER));fb.innerHTML=`<span>${I.star().replace('<svg','<svg width="30" height="30"')} ${esc(ch)}</span>${nextBtn()}`;
+    if(q.eng)say(q.en,'en-US');else say(ch)}
   else{G.tries++;btn.classList.add('bad');btn.disabled=true;tone('bad');
-    if(G.tries<2){fb.innerHTML=`<span>Quase! Tenta outra vez</span><span class="hint">${esc(q.hint)}</span>`;speak('Quase! Tenta outra vez. '+q.hint.replace(/[“”]/g,''))}
+    if(G.tries<2){fb.innerHTML=`<span>Quase! Tenta de novo, você consegue!</span><span class="hint">${esc(q.hint)}</span>`;say('Quase! Tenta de novo, você consegue! '+q.hint.replace(/[“”]/g,''))}
     else{G.done=true;G.res[G.k]=false;document.querySelectorAll('.opt').forEach(b=>{b.disabled=true;if(b.dataset.opt===q.ans)b.classList.add('ok')});
-      fb.innerHTML=`<span>A resposta é ${esc(q.ans)}</span><span class="hint">${esc(q.hint)}</span>${nextBtn()}`;if(q.eng)speak(q.en,'en-US');else speak('A resposta é '+q.ans.replace('R$ ','')+(q.ans.startsWith('R$')?' reais':''))}}
+      fb.innerHTML=`<span>Tudo bem! A resposta é ${esc(q.ans)}</span><span class="hint">${esc(q.hint)}</span>${nextBtn()}`;if(q.eng)say(q.en,'en-US');else say('Tudo bem, errar faz parte! A resposta é '+q.ans.replace('R$ ','')+(q.ans.startsWith('R$')?' reais':''))}}
 }
 /* conta montada passo a passo */
 function colStart(q){
@@ -816,30 +827,30 @@ function colStart(q){
   colDraw();colPrompt();
 }
 function colDraw(nw){const c=G.c;$('#colv').innerHTML=colHTML({...c.st,nw:nw||{}})}
-function colPrompt(){if(!G||!G.c)return;const c=G.c,s=c.steps[c.j],m=$('#msg');if(!s)return;
-  if(c.q.op==='-'&&s.need&&!c.lent){m.innerHTML=`<span>${s.a} é menor que ${s.b}!</span><button class="b3 go2" data-act="emprestar">Pegar emprestado</button>`;speak(`${s.a} é menor que ${s.b}. Precisamos pegar uma dezena emprestada.`);return}
+function colPrompt(){if(!G||!G.c||G.done)return;const c=G.c,s=c.steps[c.j],m=$('#msg');if(!s)return;
+  if(c.q.op==='-'&&s.need&&!c.lent){m.innerHTML=`<span>${s.a} é menor que ${s.b}!</span><button class="b3 go2" data-act="emprestar">Pegar emprestado</button>`;say(`${s.a} é menor que ${s.b}. Precisamos pegar uma dezena emprestada.`);return}
   const nm={U:'unidades',D:'dezenas',C:'centenas'}[s.l];
   const txt=c.q.op==='+'?`${nm[0].toUpperCase()+nm.slice(1)}: ${s.carryIn?'1 + ':''}${s.a} + ${s.b}`:`${nm[0].toUpperCase()+nm.slice(1)}: ${s.need?s.a+10:s.a} − ${s.b}`;
-  m.innerHTML=`<span>${txt} = ?</span>`;if(c.j>0||c.lent)speak(txt.replace('−',' menos ').replace(/\+/g,' mais '));}
+  m.innerHTML=`<span>${txt} = ?</span>`;if(c.j>0||c.lent)say(txt.replace('−',' menos ').replace(/\+/g,' mais '));}
 function colKey(d){const c=G.c,s=c.steps[c.j];if(!s||G.done)return;
-  if(c.q.op==='-'&&s.need&&!c.lent){tone('bad');speak('Primeiro toque em pegar emprestado.');return}
+  if(c.q.op==='-'&&s.need&&!c.lent){tone('bad');say('Primeiro toque em pegar emprestado.');return}
   if(d===s.want){tone('pop');c.st.res[s.l]=String(d);c.st.ok[s.l]=1;const nw={['r'+s.l]:1};
-    if(c.q.op==='+'&&s.sum>=10&&c.j+1<c.steps.length){const nl=c.steps[c.j+1].l;c.st.carry[nl]='1';nw['cy'+nl]=1;speak('Vai um!')}
+    if(c.q.op==='+'&&s.sum>=10&&c.j+1<c.steps.length){const nl=c.steps[c.j+1].l;c.st.carry[nl]='1';nw['cy'+nl]=1;say('Vai um!')}
     c.j++;c.lent=false;c.wr=0;
     if(c.j>=c.steps.length||c.j>=c.top){c.st.active=null;c.st.hl=null;colDraw(nw);return colDone()}
     c.st.active=c.st.hl=c.steps[c.j].l;colDraw(nw);setTimeout(()=>{if(G&&G.c===c)colPrompt()},c.q.op==='+'&&s.sum>=10?900:200)}
   else{tone('bad');G.mist++;c.wr=(c.wr||0)+1;const cell=document.querySelector(`[data-cell="${s.l}"]`);if(cell){cell.style.animation='none';void cell.offsetWidth;cell.style.animation='shake .35s'}
-    if(c.wr>=2){$('#hint').innerHTML=`<p class="fb" style="font-size:19px">Aqui vai o <b style="color:#e11d74;font-size:28px">${s.want}</b>. Toque no ${s.want}.</p>`;speak(`Aqui vai o ${s.want}.`)}
-    else{$('#hint').innerHTML=`<p class="fb hint" style="font-size:18px">${esc(c.q.op==='+'?`Conte: ${s.carryIn?'1 + ':''}${s.a} + ${s.b}. Se passar de 9, escreva só a unidade.`:`Faça ${s.need?s.a+10:s.a} − ${s.b}.`)}</p>`;speak('Quase! Tenta de novo.')}}
+    if(c.wr>=2){$('#hint').innerHTML=`<p class="fb" style="font-size:19px">Aqui vai o <b style="color:#e11d74;font-size:28px">${s.want}</b>. Toque no ${s.want}.</p>`;say(`Aqui vai o ${s.want}.`)}
+    else{$('#hint').innerHTML=`<p class="fb hint" style="font-size:18px">${esc(c.q.op==='+'?`Conte: ${s.carryIn?'1 + ':''}${s.a} + ${s.b}. Se passar de 9, escreva só a unidade.`:`Faça ${s.need?s.a+10:s.a} − ${s.b}.`)}</p>`;say('Quase! Tenta de novo.')}}
 }
 function colBorrow(){const c=G.c,s=c.steps[c.j],nl=c.steps[c.j+1].l;
   const A=String(c.q.a),cur=+A[A.length-1-(c.j+1)];c.st.brw[nl]=cur-1;
   c.st.ten[s.l]=1;c.lent=true;colDraw({['b'+nl]:1,['t'+s.l]:1});tone('pop');
-  speak(`O ${cur} vira ${cur-1}, e o ${s.a} vira ${s.a+10}.`).then(()=>{if(G&&G.c===c)colPrompt()})}
+  say(`O ${cur} vira ${cur-1}, e o ${s.a} vira ${s.a+10}.`).then(()=>{if(G&&G.c===c)colPrompt()})}
 function colDone(){const c=G.c,w=world();G.done=true;G.res[G.k]=G.mist===0;S.stars++;save();tone('ok');confetti(30);
   $('#kp').style.display='none';$('#hint').innerHTML='';
   $('#msg').innerHTML=`<span>${esc(pick(w.cheer))} ${c.q.a} ${c.q.op==='-'?'−':'+'} ${c.q.b} = ${c.q.ans}</span>${nextBtn()}`;
-  speak(`Isso! ${c.q.a} ${c.q.op==='-'?'menos':'mais'} ${c.q.b} é ${c.q.ans}.`)}
+  say(`Isso! ${c.q.a} ${c.q.op==='-'?'menos':'mais'} ${c.q.b} é ${c.q.ans}.`)}
 
 function finish(){
   closeNb();const sub=G.sub,C=CURR[sub],w=world(),n=G.res.filter(Boolean).length,t=today();
@@ -858,12 +869,13 @@ function finish(){
   app.innerHTML=`<div class="center pop"><div class="trophy">${won?medal(w,gold):`<div class="bob">${mascot(w.id)}</div>`}</div>
    <h2>${esc(msg)}</h2>${G.i!=null?starsRow(st):''}<p>Você acertou ${n} de ${G.qs.length} de primeira.${won?'':' Na próxima vai!'}</p>
    <div class="btns">${pause?`<button class="b3 go" data-act="pausa">Hora da pausa →</button>`:nu?`<button class="b3 go" data-act="seguir">Ir para a nova fase →</button>`:`<button class="b3 go" data-act="denovo">Jogar de novo</button>`}<button class="ghost" data-act="menu">Ver a trilha</button></div></div>`;
-  if(won||nu){tone('win');confetti(60)}speak(msg);
+  if(won||nu){tone('win');confetti(60)}say(msg);
 }
 function medal(w,gold){const k=uid();return `<svg viewBox="0 0 200 220" class="pop"><path d="M60 0h34l20 70H80z" fill="#4dc9ff"/><path d="M140 0h-34L86 70h34z" fill="#ff7ab6"/><defs><radialGradient id="${k}" cx=".35" cy=".3"><stop offset="0" stop-color="#fff7c2"/><stop offset="1" stop-color="${gold?'#ffb800':'#ffcf33'}"/></radialGradient></defs><circle cx="100" cy="135" r="74" fill="url(#${k})" stroke="#d49a00" stroke-width="8"/><circle cx="100" cy="135" r="56" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="6 8" opacity=".8"/><g transform="translate(52 88) scale(.48)">${mascot(w.id).replace(/<svg[^>]*>|<\/svg>/g,'')}</g></svg>`}
+const CHEER=['Uhuul!','Arrasou!','Você é demais!','Isso aí!','Mandou bem!','Que orgulho!'];
 const PAUSAS=[['Pule 5 vezes como um sapo!','pule'],['Estique os braços bem alto e conte até 5.','estique'],['Dance 10 segundos como no palco!','dance'],['Beba um golinho de água.','agua'],['Respire fundo 3 vezes, bem devagar.','respire'],['Espreguice como um gatinho.','espreguice']];
 function pausa(){const [t]=pick(PAUSAS),w=world();G=null;
-  app.innerHTML=`<div class="center pop"><div class="trophy bob" style="animation-duration:.9s">${mascot(w.id)}</div><h2>Hora da pausa!</h2><p>${esc(t)}</p><div class="btns"><button class="b3 go" data-act="menu">Pronto, voltei!</button></div></div>`;speak('Hora da pausa! '+t)}
+  app.innerHTML=`<div class="center pop"><div class="trophy bob" style="animation-duration:.9s">${mascot(w.id)}</div><h2>Hora da pausa!</h2><p>${esc(t)}</p><div class="btns"><button class="b3 go" data-act="menu">Pronto, voltei!</button></div></div>`;say('Hora da pausa! '+t)}
 
 /* ---------- prêmios ---------- */
 function prizes(){
@@ -895,7 +907,7 @@ document.addEventListener('click',e=>{
   if(d.unit!==undefined){openUnit(+d.unit);return}
   if(d.opt!==undefined){answer(b);return}
   if(d.key!==undefined){colKey(+d.key);return}
-  if(d.listen!==undefined){const q=G&&G.qs[G.k];if(q)speak(q.listen,'en-US');return}
+  if(d.listen!==undefined){const q=G&&G.qs[G.k];if(q)say(q.listen,'en-US');return}
   switch(d.act){
     case 'nome':{const v=($('#nm').value||'').trim();if(v){S.name=v;save();home()}break}
     case 'nome2':{const v=($('#nm2').value||'').trim();if(v){S.name=v;save();prizes()}break}
@@ -903,8 +915,8 @@ document.addEventListener('click',e=>{
     case 'treinar':start(S.tab,+d.u,makeRound(S.tab,+d.u));break;
     case 'vpp':if(V){V.on=!V.on;$('#pp').innerHTML=V.on?I.pause:I.play;$('#tv').classList.toggle('paused',!V.on);if(V.on){if(V.k>=V.steps.length-1&&$('#after').innerHTML){V.k=0;$('#after').innerHTML=''}runStep()}else hush()}break;
     case 'vre':if(V){hush();V.k=0;V.on=true;$('#pp').innerHTML=I.pause;$('#after').innerHTML='';$('#tv').classList.remove('paused');runStep()}break;
-    case 'ler':{const q=G&&G.qs[G.k];if(q)speak(q.say||q.q);break}
-    case 'dica':{const q=G&&G.qs[G.k];if(!q)break;const h=$('#hint');h.innerHTML=`<p class="fb hint" style="font-size:19px">${esc(q.hint)}</p>${q.video&&CURR[G.sub].units.find(u=>u.id===q.u).video?`<button class="chip" data-act="revervideo">${I.play.replace('#3a2600','currentColor')} Rever a aula</button>`:''}`;speak(q.hint.replace(/[“”]/g,''));break}
+    case 'ler':{const q=G&&G.qs[G.k];if(q)say(q.say||q.q);break}
+    case 'dica':{const q=G&&G.qs[G.k];if(!q)break;const h=$('#hint');h.innerHTML=`<p class="fb hint" style="font-size:19px">${esc(q.hint)}</p>${q.video&&CURR[G.sub].units.find(u=>u.id===q.u).video?`<button class="chip" data-act="revervideo">${I.play.replace('#3a2600','currentColor')} Rever a aula</button>`:''}`;say(q.hint.replace(/[“”]/g,''));break}
     case 'revervideo':{const q=G.qs[G.k],i=CURR[G.sub].units.findIndex(u=>u.id===q.u);if(i>=0)playVideo(G.sub,i);break}
     case 'caderno':{const q=G&&G.qs[G.k];if(q)openNotebookFull(q);break}
     case 'nbclose':closeNb();break;
